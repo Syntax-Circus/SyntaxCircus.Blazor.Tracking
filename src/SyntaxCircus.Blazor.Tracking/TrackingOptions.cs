@@ -14,6 +14,20 @@ public sealed class TrackingOptions
     public GoogleTagManagerOptions GoogleTagManager { get; set; } = new();
 
     public ConsentOptions Consent { get; set; } = new();
+
+    /// <summary>
+    /// Path prefixes (each starting with "/") whose private segments must not reach analytics. For a
+    /// page under a listed prefix, everything after the prefix is replaced with "[redacted]" and the
+    /// query string and fragment are dropped in what is sent to Google Analytics 4 and Umami.
+    /// </summary>
+    public IList<string> RedactPaths { get; set; } = [];
+
+    /// <summary>
+    /// When true (the default) and the browser sends Global Privacy Control, a visitor with no saved
+    /// choice is treated as having declined analytics and marketing: no banner, no Google provider.
+    /// An explicit saved choice (for example "Allow" from the privacy settings link) always wins.
+    /// </summary>
+    public bool HonorGlobalPrivacyControl { get; set; } = true;
 }
 
 public sealed class UmamiOptions
@@ -115,6 +129,14 @@ internal sealed class TrackingOptionsValidator : IValidateOptions<TrackingOption
         if (options.Consent.CookieLifetimeDays is < 1 or > 400)
         {
             failures.Add("Tracking:Consent:CookieLifetimeDays must be between 1 and 400.");
+        }
+
+        foreach (var path in options.RedactPaths)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/') || path.Contains('?', StringComparison.Ordinal) || path.Contains('#', StringComparison.Ordinal))
+            {
+                failures.Add($"Tracking:RedactPaths entry '{path}' must be a path prefix that starts with '/' and has no query or fragment.");
+            }
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
