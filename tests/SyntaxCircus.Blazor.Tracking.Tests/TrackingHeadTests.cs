@@ -86,4 +86,32 @@ public sealed class TrackingHeadTests
         markup.ShouldContain("\"requireConsent\":false");
         markup.ShouldContain("\"respectDoNotTrack\":false");
     }
+
+    [Fact]
+    public void RendersPrivacyHardeningDefaults()
+    {
+        using var context = new BunitContext();
+        context.Services.AddSingleton<IOptions<TrackingOptions>>(Options.Create(new TrackingOptions()));
+
+        var markup = context.Render<TrackingHead>().Markup;
+
+        markup.ShouldContain("\"honorGlobalPrivacyControl\":true");
+        markup.ShouldContain("\"redactPaths\":[]");
+    }
+
+    [Fact]
+    public void RendersRedactPathsAndDisabledGlobalPrivacyControl()
+    {
+        using var context = new BunitContext();
+        context.Services.AddSingleton<IOptions<TrackingOptions>>(Options.Create(new TrackingOptions
+        {
+            RedactPaths = ["/accused/", "/v/"],
+            HonorGlobalPrivacyControl = false
+        }));
+
+        var markup = context.Render<TrackingHead>().Markup;
+
+        markup.ShouldContain("\"honorGlobalPrivacyControl\":false");
+        markup.ShouldContain("\"redactPaths\":[\"/accused/\",\"/v/\"]");
+    }
 }

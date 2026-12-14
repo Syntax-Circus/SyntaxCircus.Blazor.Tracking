@@ -156,4 +156,57 @@ public sealed class GoogleTrackingBrowserTests
         umamiRequests.ShouldHaveSingleItem().ShouldContain("/tracker.js");
         (await page.Locator("[data-privacy-banner]").IsVisibleAsync()).ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task GlobalPrivacyControlWithNoSavedChoiceShowsNoBannerAndLoadsNoGoogleScript()
+    {
+        await using var host = await BrowserTestHost.StartAsync("ga4");
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync();
+        var page = await browser.NewPageAsync();
+        var googleRequests = new List<string>();
+        await page.RouteAsync("https://www.googletagmanager.com/**", async route =>
+        {
+            googleRequests.Add(route.Request.Url);
+            await route.FulfillAsync(new RouteFulfillOptions { ContentType = "application/javascript", Body = "" });
+        });
+        await page.AddInitScriptAsync("Object.defineProperty(navigator, 'globalPrivacyControl', { value: true });");
+
+        await page.GotoAsync(host.Address.ToString());
+        await page.WaitForTimeoutAsync(100);
+
+        (await page.Locator("[data-privacy-banner]").IsVisibleAsync()).ShouldBeFalse();
+        googleRequests.ShouldBeEmpty();
+        (await page.Context.CookiesAsync()).ShouldBeEmpty();
+
+        await page.Locator("[data-privacy-settings-link]").ClickAsync();
+        await page.Locator("[data-privacy-category='analytics']").CheckAsync();
+        await page.Locator("[data-privacy-action='save-settings']").ClickAsync();
+        await page.WaitForTimeoutAsync(100);
+
+        googleRequests.ShouldHaveSingleItem().ShouldContain("/gtag/js?id=G-ABCDE123");
+    }
+
+    [Fact]
+    public async Task RedactedPathsAreSentToGoogleAnalyticsWithoutTheSecretQueryOrFragment()
+    {
+        await using var host = await BrowserTestHost.StartAsync("ga4", redactPath: "/accused/");
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync();
+        var page = await browser.NewPageAsync();
+        await page.RouteAsync("https://www.googletagmanager.com/**", route => route.FulfillAsync(new RouteFulfillOptions { ContentType = "application/javascript", Body = "" }));
+
+        await page.GotoAsync(host.Address.ToString());
+        await page.EvaluateAsync("history.replaceState({}, '', '/accused/secret-token?email=a@b.c#frag')");
+        await page.Locator("[data-privacy-action='accept-all']").ClickAsync();
+        await page.WaitForTimeoutAsync(300);
+
+        var dataLayer = await page.EvaluateAsync<string>("JSON.stringify(window.dataLayer.map(entry => Array.from(entry)))");
+        dataLayer.ShouldContain("/accused/[redacted]");
+        dataLayer.ShouldContain("\"send_page_view\":false");
+        dataLayer.ShouldContain("page_view");
+        dataLayer.ShouldNotContain("secret-token");
+        dataLayer.ShouldNotContain("email=");
+        dataLayer.ShouldNotContain("frag");
+    }
 }

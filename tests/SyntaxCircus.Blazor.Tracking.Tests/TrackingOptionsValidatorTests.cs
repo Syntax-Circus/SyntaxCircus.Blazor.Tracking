@@ -102,4 +102,28 @@ public sealed class TrackingOptionsValidatorTests
 
         result.Succeeded.ShouldBeTrue();
     }
+
+    [Theory]
+    [InlineData("accused/")]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("/accused/?x=1")]
+    [InlineData("/accused/#x")]
+    public void RejectsRedactPathsThatAreNotPathPrefixes(string path)
+    {
+        var result = new TrackingOptionsValidator().Validate(null, new TrackingOptions { RedactPaths = [path] });
+
+        result.Failed.ShouldBeTrue();
+        result.Failures.ShouldContain(failure => failure.Contains("RedactPaths", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AcceptsValidRedactPathsAndDefaultsToHonoringGlobalPrivacyControl()
+    {
+        var options = new TrackingOptions { RedactPaths = ["/accused/", "/v"] };
+
+        new TrackingOptionsValidator().Validate(null, options).Succeeded.ShouldBeTrue();
+        options.HonorGlobalPrivacyControl.ShouldBeTrue();
+        new TrackingOptions().RedactPaths.ShouldBeEmpty();
+    }
 }

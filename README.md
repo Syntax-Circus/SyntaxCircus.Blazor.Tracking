@@ -84,6 +84,8 @@ All providers are disabled by default. An enabled provider must be complete or s
 | `Consent:CookieName` | Essential first-party preference cookie name. Default `syntax_circus_tracking_consent`. |
 | `Consent:CookieLifetimeDays` | Preference-cookie lifetime, from 1 to 400 days. |
 | `Consent:PrivacyPolicyUrl` | Optional link shown in the default banner. |
+| `RedactPaths` | Default empty. Path prefixes (each starting with `/`) whose private segments are removed from what is sent to analytics. See [Redacting private paths](#redacting-private-paths). |
+| `HonorGlobalPrivacyControl` | Default `true`. Treats a Global Privacy Control signal as declined consent when the visitor has no saved choice. See [Global Privacy Control](#global-privacy-control). |
 
 Startup validation requires a direct-GA4 `MeasurementId` in `G-…` format and a GTM `ContainerId` in `GTM-…` format. It rejects a configuration that enables both modes.
 
@@ -165,6 +167,30 @@ After GTM starts, and on every later preference change, the package pushes this 
 
 The `syntax_circus_` prefix deliberately identifies the package and avoids collisions with host-defined GTM events. It is an integration hook, not visitor-facing data; a host only encounters it when it enables GTM. Configure every GTM tag and trigger to respect the relevant Google consent state and, where needed, the event above.
 
+## Redacting private paths
+
+Some URLs carry a secret or a personal identifier (an accusation link, a certificate link, a one-time code). List their prefixes and the package keeps the rest of the URL out of analytics:
+
+```json
+"Tracking": {
+  "RedactPaths": [ "/accused/", "/v/" ]
+}
+```
+
+Environment variables use the indexed form: `Tracking__RedactPaths__0=/accused/`.
+
+Each entry must start with `/`, and must not contain `?` or `#` (startup validation fails otherwise). Matching is case-insensitive and on whole segments (`/v` matches `/v/abc`, not `/verify`). For a page under a listed prefix, everything after the prefix becomes `[redacted]` and the query string and fragment are dropped: `/accused/8f3k?email=a@b.c#x` is reported as `/accused/[redacted]`. Other pages are untouched. The document title is not changed or inspected.
+
+- **Direct GA4.** When `RedactPaths` is not empty the package owns page views: it sends `send_page_view: false` in `config`, sets `page_location`, `page_path` and `page_referrer` (a same-origin referrer is redacted the same way) with `gtag("set", ...)` so every later event carries them, and sends a manual `page_view` for the first load and for each client-side navigation (`pushState`, `replaceState`, `popstate`; Blazor enhanced navigation uses these). Turn off "Page changes based on browser history events" under Enhanced measurement in GA4 to avoid a duplicate page view. With an empty list GA4 behaves as before.
+- **Umami.** The tracker gets `data-before-send`, which rewrites the `url` and same-origin `referrer` of every payload. This needs an Umami version that supports `data-before-send` (v2.x).
+- **Google Tag Manager.** The package cannot rewrite what a container reads: built-in variables such as Page URL and Referrer come from the browser. If you enable GTM together with `RedactPaths`, build the container's tags from your own redacted variables, or do not use GTM on those pages.
+
+## Global Privacy Control
+
+With `HonorGlobalPrivacyControl` true (the default), a browser that reports `navigator.globalPrivacyControl === true` and a visitor with no saved choice are treated as having declined analytics and marketing: Google Consent Mode stays denied, GA4 and GTM are not loaded, and the banner is not shown. Nothing is stored for this, so the signal is re-read on every visit. The privacy settings link stays available, and an explicit saved choice always wins over the signal, including "Allow" later.
+
+Umami with `RequireConsent` true is held back by the same rule. Umami with `RequireConsent` false is consent-exempt (cookie-free, self-hosted), so it is unchanged by the signal; say so in your privacy notice. Set `HonorGlobalPrivacyControl` to false to ignore the signal.
+
 ## Consent lifecycle and revocation
 
 The package initializes Google Consent Mode with all four supported states denied. On a saved or changed choice it sends a consent update, then starts the configured provider only when that choice permits it. A policy-version change invalidates the stored choice and shows the banner again.
@@ -235,6 +261,7 @@ Replace individual regions when only copy or layout changes:
 - Do not add direct GA4, the configured GTM container, tracking pixels, or vendor scripts outside `TrackingHead`, or they can bypass consent or duplicate page views.
 - Govern GTM publishing carefully: a container can add third-party or custom scripts without a package release, and those tags must carry their own consent requirements and cookie-cleanup policy.
 - Treat `syntax_circus_consent_update` and its `syntaxCircusConsent` payload as a stable, fixed package integration contract when configuring GTM triggers or variables.
+- List every route that carries a secret or personal identifier in `RedactPaths`. The package cannot know which of your URLs are private.
 - Test browser cookies and network traffic after every provider/configuration change.
 
 ## Validation

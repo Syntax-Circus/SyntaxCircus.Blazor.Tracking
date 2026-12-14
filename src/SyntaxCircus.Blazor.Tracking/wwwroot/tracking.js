@@ -14,6 +14,11 @@
     // The banner and settings link appear when any configured provider needs a choice.
     const consentRequired = googleConsentRequired || umamiRequiresConsent;
     const maxAge = config.consent.cookieLifetimeDays * 86400;
+    // Global Privacy Control: with no saved choice, treat the signal as "analytics and marketing declined".
+    const globalPrivacyControl = config.honorGlobalPrivacyControl !== false && navigator.globalPrivacyControl === true;
+    // Path prefixes whose remaining segments, query and fragment must never reach an analytics provider.
+    const redactPaths = Array.isArray(config.redactPaths) ? config.redactPaths.filter(Boolean) : [];
+    const redactionEnabled = redactPaths.length > 0;
     let googleAnalyticsStarted = false;
     let googleTagManagerStarted = false;
     let umamiStarted = false;
@@ -45,11 +50,55 @@
         return true;
     }
 
+    // Returns the redacted path (prefix + "[redacted]") when pathname is under a configured prefix, else null.
+    function redactPathname(pathname) {
+        const lower = pathname.toLowerCase();
+        for (const configured of redactPaths) {
+            const prefix = (configured.endsWith("/") ? configured : configured + "/").toLowerCase();
+            if (lower === prefix.slice(0, -1) || lower === prefix) return pathname;
+            if (lower.startsWith(prefix)) return pathname.slice(0, prefix.length) + "[redacted]";
+        }
+        return null;
+    }
+
+    // Redacts a URL string or path. Unlisted URLs are returned unchanged.
+    function redactUrl(value) {
+        if (!redactionEnabled || !value) return value;
+        try {
+            const url = new URL(value, window.location.href);
+            const redacted = redactPathname(url.pathname);
+            if (redacted === null) return value;
+            const isAbsolute = /^[a-z][a-z0-9+.-]*:/i.test(value);
+            return isAbsolute ? url.origin + redacted : redacted;
+        } catch {
+            return value;
+        }
+    }
+
+    // Same-origin referrers are redacted; cross-origin referrers are left as the browser supplied them.
+    function redactReferrer(value) {
+        if (!value) return value;
+        try {
+            return new URL(value).origin === window.location.origin ? redactUrl(value) : value;
+        } catch {
+            return value;
+        }
+    }
+
+    window.syntaxCircusUmamiBeforeSend = function (type, payload) {
+        if (payload) {
+            if (payload.url) payload.url = redactUrl(payload.url);
+            if (payload.referrer) payload.referrer = redactReferrer(payload.referrer);
+        }
+        return payload;
+    };
+
     function startUmami(consent) {
         if (umamiStarted || !umamiEnabled) return;
         if (umamiRequiresConsent && !(consent && consent.analytics)) return;
         const attributes = { "data-website-id": config.umami.websiteId };
         if (config.umami.respectDoNotTrack !== false) attributes["data-do-not-track"] = "true";
+        if (redactionEnabled) attributes["data-before-send"] = "syntaxCircusUmamiBeforeSend";
         loadScript(config.umami.scriptUrl, attributes);
         umamiStarted = true;
     }
@@ -113,11 +162,59 @@
         });
     }
 
+    let lastPageHref = null;
+    let lastPageLocation = null;
+
+    // With redaction on, the package owns GA4 page views so no automatic one can carry a private URL.
+    function setGoogleAnalyticsPage() {
+        const href = window.location.href;
+        const pageLocation = redactUrl(href);
+        const referrer = lastPageLocation === null ? redactReferrer(document.referrer) : lastPageLocation;
+        window.gtag("set", {
+            page_location: pageLocation,
+            page_path: new URL(pageLocation).pathname,
+            page_referrer: referrer || undefined
+        });
+        lastPageHref = href;
+        lastPageLocation = pageLocation;
+    }
+
+    function sendGoogleAnalyticsPageView() {
+        window.gtag("event", "page_view", { page_title: document.title });
+    }
+
+    function trackGoogleAnalyticsNavigation() {
+        let pending = false;
+        function onNavigated() {
+            if (window.location.href === lastPageHref) return;
+            setGoogleAnalyticsPage();
+            if (pending) return;
+            pending = true;
+            window.setTimeout(() => { pending = false; sendGoogleAnalyticsPageView(); }, 100);
+        }
+        ["pushState", "replaceState"].forEach(method => {
+            const original = history[method];
+            history[method] = function () {
+                const result = original.apply(this, arguments);
+                onNavigated();
+                return result;
+            };
+        });
+        window.addEventListener("popstate", onNavigated);
+    }
+
     function startGoogleAnalytics(consent) {
         if (googleAnalyticsStarted || !googleAnalyticsEnabled || !consent.analytics) return;
         ensureGoogleDataLayer();
         window.gtag("js", new Date());
-        window.gtag("config", config.googleAnalytics.measurementId);
+        if (redactionEnabled) {
+            setGoogleAnalyticsPage();
+            window.gtag("config", config.googleAnalytics.measurementId, { send_page_view: false });
+            sendGoogleAnalyticsPageView();
+            trackGoogleAnalyticsNavigation();
+        } else {
+            window.gtag("config", config.googleAnalytics.measurementId);
+        }
         loadScript(`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(config.googleAnalytics.measurementId)}`);
         googleAnalyticsStarted = true;
     }
@@ -189,7 +286,9 @@
     initializeGoogleConsent();
 
     document.addEventListener("DOMContentLoaded", () => {
-        const consent = readConsent();
+        const saved = readConsent();
+        // An explicit saved choice always wins; otherwise a GPC signal means declined, nothing is stored, no banner.
+        const consent = saved || (globalPrivacyControl ? { analytics: false, marketing: false } : null);
         if (consentRequired && !consent) showBanner();
         if (consentRequired) document.querySelectorAll("[data-privacy-settings-link]").forEach(element => { element.hidden = false; });
         if (!umamiRequiresConsent) startUmami();

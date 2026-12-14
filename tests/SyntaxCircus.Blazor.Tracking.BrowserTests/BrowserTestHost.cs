@@ -23,7 +23,7 @@ internal sealed class BrowserTestHost : IAsyncDisposable
 
     private Task<string> StandardError { get; }
 
-    public static async Task<BrowserTestHost> StartAsync(string mode, string policyVersion = "1", bool umamiRequireConsent = true, bool umamiRespectDoNotTrack = true)
+    public static async Task<BrowserTestHost> StartAsync(string mode, string policyVersion = "1", bool umamiRequireConsent = true, bool umamiRespectDoNotTrack = true, string? redactPath = null)
     {
         var port = GetAvailablePort();
         var address = new Uri($"http://127.0.0.1:{port}");
@@ -45,6 +45,10 @@ internal sealed class BrowserTestHost : IAsyncDisposable
         startInfo.Environment["Tracking__Umami__RequireConsent"] = umamiRequireConsent ? "true" : "false";
         startInfo.Environment["Tracking__Umami__RespectDoNotTrack"] = umamiRespectDoNotTrack ? "true" : "false";
         startInfo.Environment["Tracking__Consent__PolicyVersion"] = policyVersion;
+        if (redactPath is not null)
+        {
+            startInfo.Environment["Tracking__RedactPaths__0"] = redactPath;
+        }
 
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Unable to start the browser test host.");
         var standardOutput = process.StandardOutput.ReadToEndAsync();

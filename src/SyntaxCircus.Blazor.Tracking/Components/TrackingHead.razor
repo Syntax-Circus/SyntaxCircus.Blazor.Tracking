@@ -27,7 +27,9 @@
             policyVersion = options.Consent.PolicyVersion,
             cookieName = options.Consent.CookieName,
             cookieLifetimeDays = options.Consent.CookieLifetimeDays
-        }
+        },
+        honorGlobalPrivacyControl = options.HonorGlobalPrivacyControl,
+        redactPaths = options.RedactPaths.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray()
     };
 }
 <script id="syntax-circus-tracking-config" type="application/json">@((MarkupString)JsonSerializer.Serialize(configuration))</script>
